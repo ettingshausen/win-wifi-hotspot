@@ -6,7 +6,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>WiFiHotspot</RootNamespace>
     <AssemblyName>WiFiHotspot</AssemblyName>
-    <ApplicationIcon />
+    <ApplicationIcon>wifi.ico</ApplicationIcon>
     <CsWinRTAotOptimizerEnabled>false</CsWinRTAotOptimizerEnabled>
   </PropertyGroup>
 

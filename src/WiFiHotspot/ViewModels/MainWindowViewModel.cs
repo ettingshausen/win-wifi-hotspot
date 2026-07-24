@@ -115,5 +115,7 @@ public partial class MainWindowViewModel : ObservableObject
         };
         StartStopButtonText = IsRunning ? "停止热点" : "启动热点";
         Status.IsRunning = IsRunning;
+        Status.AdapterName = IsRunning ? (Config.SelectedAdapter?.Name ?? "-") : "-";
+        Status.ClientCountText = IsRunning ? "0" : "-";
     }
 }
