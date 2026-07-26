@@ -73,7 +73,7 @@ public class WinNatManager : INatManager
         if (!dhcpResult.Success)
             _logger.Warning("Firewall", $"DHCP rule: {dhcpResult.StandardError}");
 
-        // Allow traffic from hotspot subnet
+        // Allow traffic from hotspot subnet (use CIDR notation for proper subnet matching)
         var fwdResult = await ProcessRunner.RunAsync("netsh",
             $"advfirewall firewall add rule name=\"WiFiHotspotForward\" dir=in action=allow protocol=any remoteip={hotspotSubnet}");
 

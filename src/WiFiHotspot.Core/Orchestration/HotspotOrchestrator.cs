@@ -3,6 +3,7 @@ using WiFiHotspot.Core.Dhcp;
 using WiFiHotspot.Core.Hotspot;
 using WiFiHotspot.Core.Nat;
 using WiFiHotspot.Core.Network;
+using WiFiHotspot.Core.Proxy;
 
 namespace WiFiHotspot.Core.Orchestration;
 
@@ -14,11 +15,20 @@ public class HotspotOrchestrator : IHotspotOrchestrator
     private readonly INatManager _nat;
     private readonly NetworkAdapterEnumerator _adapters;
     private readonly DnsResolver _dns;
+    private readonly ISocks5Proxy _socks5;
+    private readonly DnsProxy _dnsProxy;
+    private readonly ProxyServer _proxyServer;
+    private readonly TransparentProxy _transparentProxy;
 
     private readonly Stack<Func<Task>> _cleanupActions = new();
     private bool _disposed;
 
     public OrchestratorState State { get; private set; } = OrchestratorState.Idle;
+
+    // SOCKS5 proxy properties
+    public bool Socks5ProxyRunning => _socks5.IsRunning;
+    public string Socks5ProxyAddress { get; private set; } = "";
+    public int Socks5ProxyActiveConnections => _socks5.ActiveConnections;
 
     public event Action<OrchestratorState>? StateChanged;
     public event Action<string>? LogMessage;
@@ -29,7 +39,11 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         IDhcpServer dhcp,
         INatManager nat,
         NetworkAdapterEnumerator adapters,
-        DnsResolver dns)
+        DnsResolver dns,
+        ISocks5Proxy socks5,
+        DnsProxy dnsProxy,
+        ProxyServer proxyServer,
+        TransparentProxy transparentProxy)
     {
         _logger = logger;
         _hotspot = hotspot;
@@ -37,6 +51,10 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         _nat = nat;
         _adapters = adapters;
         _dns = dns;
+        _socks5 = socks5;
+        _dnsProxy = dnsProxy;
+        _proxyServer = proxyServer;
+        _transparentProxy = transparentProxy;
     }
 
     public async Task StartAsync(HotspotConfiguration config, CancellationToken ct = default)
@@ -79,16 +97,35 @@ public class HotspotOrchestrator : IHotspotOrchestrator
                 OnLog($"Using default hotspot IP: {hotspotIp}");
             }
 
+            // Wait for adapter IP to be fully configured on the network stack.
+            // The hotspot virtual adapter needs a moment after tethering starts
+            // before its IP address is available for socket binding.
+            OnLog("Waiting for adapter to stabilize...");
+            await Task.Delay(2000, ct);
+
+            // Step 3.5: Add "wpad" to HOSTS file for DNS-based WPAD discovery
+            // iOS falls back to DNS-based WPAD when DHCP option 252 is not picked up
+            OnLog("Configuring WPAD DNS resolution...");
+            await AddWpadHostEntryAsync(hotspotIp);
+            _cleanupActions.Push(() => RemoveWpadHostEntryAsync());
+
             // Step 4: Configure DHCP
-            var dnsServers = _dns.GetDnsServers(config.SourceAdapterId);
-            if (dnsServers.Count == 0)
-                dnsServers = _dns.GetDefaultDnsServers();
+            // Point DNS to our gateway so DNS queries go through our process → pigeon → VPN tunnel
+            var upstreamDns = _dns.GetDnsServers(config.SourceAdapterId);
+            if (upstreamDns.Count == 0)
+                upstreamDns = _dns.GetDefaultDnsServers();
 
             var dhcpConfig = new DhcpConfiguration
             {
                 ServerIp = System.Net.IPAddress.Parse(hotspotIp),
                 Gateway = System.Net.IPAddress.Parse(hotspotIp),
-                DnsServers = dnsServers.ToArray(),
+                // DNS points to our gateway (192.168.137.1) — our DNS proxy listens here
+                // DNS queries from clients → our process → pigeon intercepts → VPN tunnel
+                DnsServers = [System.Net.IPAddress.Parse(hotspotIp)],
+                // Domain name for WPAD discovery: clients query "wpad.local" → DNS proxy → 192.168.137.1
+                DomainName = "local",
+                // WPAD URL for DHCP option 252 (automatic proxy discovery)
+                WpadUrl = $"http://{hotspotIp}:8080/wpad.dat",
             };
 
             OnLog("Starting DHCP server...");
@@ -104,6 +141,66 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             OnLog("Configuring firewall rules...");
             await _nat.ConfigureFirewallRulesAsync("192.168.137.0/24");
             _cleanupActions.Push(() => _nat.RemoveFirewallRulesAsync());
+
+            // Step 7: Start transparent proxy (WinDivert packet interception)
+            // Intercepts TCP connections from hotspot clients to enterprise IPs,
+            // redirects to our proxy process → pigeon.sys intercepts → VPN tunnel
+            // This is the primary mechanism for zero-config VPN sharing
+            OnLog("Starting transparent proxy (WinDivert)...");
+            try
+            {
+                await _transparentProxy.StartAsync(ct);
+                _cleanupActions.Push(() => _transparentProxy.StopAsync());
+                OnLog("Transparent proxy: enterprise traffic → local proxy → VPN tunnel");
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning("Orchestrator", $"Transparent proxy failed: {ex.Message}");
+                OnLog($"Transparent proxy: unavailable ({ex.Message})");
+            }
+
+            // Step 8: Start DNS proxy on hotspot IP with SO_REUSEADDR
+            // SO_REUSEADDR lets us share port 53 with Windows Dnscache (svchost).
+            // Binding to the specific hotspot IP ensures queries for 192.168.137.1
+            // go to our socket (most-specific match beats svchost's 0.0.0.0:53).
+            // This enables WPAD DNS discovery: "wpad" queries → return gateway IP.
+            try
+            {
+                await _dnsProxy.StartAsync(hotspotIp, 53, ct);
+                _cleanupActions.Push(() => _dnsProxy.StopAsync());
+                OnLog($"DNS proxy: {hotspotIp}:53 → upstream (WPAD DNS intercept active)");
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning("Orchestrator", $"DNS proxy failed: {ex.Message}");
+                OnLog($"DNS proxy: unavailable ({ex.Message})");
+            }
+
+            // Step 9: Start HTTP proxy + setup wizard (port 8080 proxy, port 80 portal)
+            try
+            {
+                await _proxyServer.StartAsync(ct);
+                _cleanupActions.Push(() => _proxyServer.StopAsync());
+                OnLog($"HTTP proxy: 0.0.0.0:8080 + setup portal: 0.0.0.0:80");
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning("Orchestrator", $"HTTP proxy failed: {ex.Message}");
+                OnLog($"HTTP proxy: unavailable ({ex.Message})");
+            }
+
+            // Step 10: Start SOCKS5 proxy (fallback for non-HTTP traffic)
+            try
+            {
+                await _socks5.StartAsync("0.0.0.0", 1080, ct);
+                Socks5ProxyAddress = $"{hotspotIp}:1080";
+                _cleanupActions.Push(() => _socks5.StopAsync());
+                OnLog($"SOCKS5 proxy: {hotspotIp}:1080");
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning("Orchestrator", $"SOCKS5 proxy failed: {ex.Message}");
+            }
 
             SetState(OrchestratorState.Running);
             OnLog("Hotspot is running!");
@@ -202,6 +299,89 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         {
             _logger.Warning("Orchestrator", $"Failed to restart ICS: {ex.Message}");
         }
+    }
+
+    private async Task StopDnsClientAsync()
+    {
+        try
+        {
+            var result = await Infrastructure.ProcessRunner.RunAsync("net", "stop Dnscache");
+            if (result.Success)
+                _logger.Info("Orchestrator", "DNS Client service stopped");
+            else
+                _logger.Debug("Orchestrator", $"DNS Client stop: {result.StandardError}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Orchestrator", $"Failed to stop DNS Client: {ex.Message}");
+        }
+    }
+
+    private async Task StartDnsClientAsync()
+    {
+        try
+        {
+            await Infrastructure.ProcessRunner.RunAsync("net", "start Dnscache");
+            _logger.Info("Orchestrator", "DNS Client service restarted");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Orchestrator", $"Failed to restart DNS Client: {ex.Message}");
+        }
+    }
+
+    private const string HostsWpadMarker = "# WiFiHotspot WPAD";
+
+    private Task AddWpadHostEntryAsync(string ip)
+    {
+        try
+        {
+            var hostsPath = @"C:\Windows\System32\drivers\etc\hosts";
+            var content = File.ReadAllText(hostsPath);
+
+            // Remove any existing WPAD entry first
+            var lines = content.Split('\n')
+                .Where(l => !l.Contains(HostsWpadMarker))
+                .ToList();
+
+            // Add WPAD entries
+            lines.Add($"{ip}\twpad {HostsWpadMarker}");
+            lines.Add($"{ip}\twpad.local {HostsWpadMarker}");
+
+            File.WriteAllText(hostsPath, string.Join('\n', lines));
+
+            // Flush DNS cache so the new entry takes effect
+            _ = Infrastructure.ProcessRunner.RunAsync("ipconfig", "/flushdns");
+
+            _logger.Info("Orchestrator", $"Added WPAD entries to HOSTS: wpad → {ip}");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Orchestrator", $"Failed to add HOSTS entry: {ex.Message}");
+        }
+        return Task.CompletedTask;
+    }
+
+    private Task RemoveWpadHostEntryAsync()
+    {
+        try
+        {
+            var hostsPath = @"C:\Windows\System32\drivers\etc\hosts";
+            var content = File.ReadAllText(hostsPath);
+            var lines = content.Split('\n')
+                .Where(l => !l.Contains(HostsWpadMarker))
+                .ToList();
+
+            File.WriteAllText(hostsPath, string.Join('\n', lines));
+            _ = Infrastructure.ProcessRunner.RunAsync("ipconfig", "/flushdns");
+
+            _logger.Info("Orchestrator", "Removed WPAD entries from HOSTS");
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Orchestrator", $"Failed to remove HOSTS entry: {ex.Message}");
+        }
+        return Task.CompletedTask;
     }
 
     private void SetState(OrchestratorState state)

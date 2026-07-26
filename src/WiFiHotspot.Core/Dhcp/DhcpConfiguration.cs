@@ -12,6 +12,17 @@ public record DhcpConfiguration
     public IPAddress[] DnsServers { get; init; } = new[] { IPAddress.Parse("8.8.8.8") };
     public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromHours(8);
 
+    /// <summary>
+    /// WPAD (Web Proxy Auto-Discovery) URL for automatic proxy configuration.
+    /// </summary>
+    public string? WpadUrl { get; init; }
+
+    /// <summary>
+    /// Domain name (DHCP option 15) for WPAD DNS discovery.
+    /// Clients will query "wpad.&lt;domain&gt;" to find the proxy.
+    /// </summary>
+    public string? DomainName { get; init; }
+
     public byte[] SubnetMaskBytes => SubnetMask.GetAddressBytes();
 
     /// <summary>

@@ -25,7 +25,7 @@ public class DhcpServer : IDhcpServer
         _logger = logger;
     }
 
-    public Task StartAsync(DhcpConfiguration config, string bindIp)
+    public async Task StartAsync(DhcpConfiguration config, string bindIp)
     {
         if (IsRunning)
             throw new InvalidOperationException("DHCP server is already running");
@@ -45,8 +45,22 @@ public class DhcpServer : IDhcpServer
         _socket.EnableBroadcast = true;
 
         // Bind to the hotspot adapter IP on port 67
+        // Retry with delays: hotspot adapter IP may not be fully available yet
         var endpoint = new IPEndPoint(IPAddress.Parse(bindIp), 67);
-        _socket.Bind(endpoint);
+        const int maxRetries = 5;
+        for (int attempt = 0; attempt <= maxRetries; attempt++)
+        {
+            try
+            {
+                _socket.Bind(endpoint);
+                break;
+            }
+            catch (SocketException) when (attempt < maxRetries)
+            {
+                _logger.Debug("DHCP", $"Bind attempt {attempt + 1}/{maxRetries + 1} failed, retrying in 1s...");
+                await Task.Delay(1000);
+            }
+        }
 
         _logger.Info("DHCP", $"Server listening on {bindIp}:67");
 
@@ -73,7 +87,6 @@ public class DhcpServer : IDhcpServer
 
         IsRunning = true;
         _logger.Info("DHCP", "Server started");
-        return Task.CompletedTask;
     }
 
     public async Task StopAsync()
@@ -132,10 +145,24 @@ public class DhcpServer : IDhcpServer
 
                 var responseData = DhcpMessageParser.Serialize(response);
 
-                // Always broadcast DHCP responses - client may not have IP configured yet
-                EndPoint target = new IPEndPoint(IPAddress.Broadcast, 68);
+                // Use subnet broadcast address (e.g. 192.168.137.255) - works on virtual adapters
+                // whereas 255.255.255.255 may fail on some network interfaces
+                var subnetBroadcast = new IPAddress(new byte[] { 192, 168, 137, 255 });
+                EndPoint target = new IPEndPoint(subnetBroadcast, 68);
 
-                await _socket.SendToAsync(responseData, SocketFlags.None, target, ct);
+                try
+                {
+                    await _socket.SendToAsync(responseData, SocketFlags.None, target, ct);
+                }
+                catch (SocketException)
+                {
+                    // Broadcast may fail on virtual adapters; try unicast to yiaddr as fallback
+                    if (response.YiAddr != System.Net.IPAddress.Any)
+                    {
+                        await _socket.SendToAsync(responseData, SocketFlags.None,
+                            new IPEndPoint(response.YiAddr, 68), ct);
+                    }
+                }
             }
             catch (OperationCanceledException)
             {

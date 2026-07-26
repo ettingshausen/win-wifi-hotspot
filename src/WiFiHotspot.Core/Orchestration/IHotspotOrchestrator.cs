@@ -11,6 +11,12 @@ public interface IHotspotOrchestrator : IDisposable
     Task StopAsync(CancellationToken ct = default);
     IReadOnlyList<NetworkAdapter> GetAvailableAdapters();
     IReadOnlyList<LeaseEntry> GetConnectedDevices();
+
+    // SOCKS5 proxy for VPN passthrough
+    bool Socks5ProxyRunning { get; }
+    string Socks5ProxyAddress { get; }
+    int Socks5ProxyActiveConnections { get; }
+
     event Action<OrchestratorState>? StateChanged;
     event Action<string>? LogMessage;
 }

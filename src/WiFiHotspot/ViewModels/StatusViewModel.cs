@@ -25,5 +25,15 @@ public partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     private string _clientCountText = "0";
 
+    [ObservableProperty]
+    private string _socks5ProxyAddress = "";
+
+    [ObservableProperty]
+    private bool _socks5ProxyRunning;
+
+    [ObservableProperty]
+    private int _socks5ActiveConnections;
+
     public Brush IndicatorBrush => IsRunning ? RunningBrush : StoppedBrush;
+    public Brush Socks5IndicatorBrush => Socks5ProxyRunning ? RunningBrush : StoppedBrush;
 }

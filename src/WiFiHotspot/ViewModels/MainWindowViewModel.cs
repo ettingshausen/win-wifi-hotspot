@@ -117,5 +117,10 @@ public partial class MainWindowViewModel : ObservableObject
         Status.IsRunning = IsRunning;
         Status.AdapterName = IsRunning ? (Config.SelectedAdapter?.Name ?? "-") : "-";
         Status.ClientCountText = IsRunning ? "0" : "-";
+
+        // SOCKS5 proxy status
+        Status.Socks5ProxyRunning = _orchestrator.Socks5ProxyRunning;
+        Status.Socks5ProxyAddress = _orchestrator.Socks5ProxyAddress;
+        Status.Socks5ActiveConnections = _orchestrator.Socks5ProxyActiveConnections;
     }
 }

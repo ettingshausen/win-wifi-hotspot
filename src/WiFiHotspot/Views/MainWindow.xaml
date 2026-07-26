@@ -3,7 +3,6 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:WiFiHotspot.ViewModels"
         Title="WiFi Hotspot Manager"
-        Icon="wifi.ico"
         Width="900" Height="650"
         MinWidth="750" MinHeight="500"
         WindowStartupLocation="CenterScreen"
@@ -34,7 +33,9 @@
                     <TextBlock Text="适配器: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
                     <TextBlock Text="{Binding Status.AdapterName}" FontSize="13" Margin="0,0,16,0" />
                     <TextBlock Text="连接设备: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
-                    <TextBlock Text="{Binding Devices.DeviceCountText}" FontSize="13" />
+                    <TextBlock Text="{Binding Devices.DeviceCountText}" FontSize="13" Margin="0,0,16,0" />
+                    <TextBlock Text="SOCKS5: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
+                    <TextBlock Text="{Binding Status.Socks5ProxyAddress}" FontSize="13" Foreground="#10B981" />
                 </StackPanel>
             </Grid>
         </Border>

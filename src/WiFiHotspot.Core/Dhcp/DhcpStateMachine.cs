@@ -151,6 +151,14 @@ public class DhcpStateMachine
         if (dnsData.Length > 0)
             resp.Options.Add(new DhcpOptionData(DhcpOption.DnsServer, dnsData));
 
+        // Domain Name (option 15) — enables WPAD DNS discovery (wpad.<domain>)
+        if (!string.IsNullOrEmpty(_config.DomainName))
+        {
+            var domainData = System.Text.Encoding.ASCII.GetBytes(_config.DomainName);
+            resp.Options.Add(new DhcpOptionData(DhcpOption.DomainName, domainData));
+            _logger.Info("DHCP", $"Including Domain Name option 15: {_config.DomainName}");
+        }
+
         // Lease time
         var leaseBytes = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(leaseBytes, (uint)_config.LeaseDuration.TotalSeconds);
@@ -165,6 +173,18 @@ public class DhcpStateMachine
         var rebindingBytes = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(rebindingBytes, (uint)(_config.LeaseDuration.TotalSeconds * 0.875));
         resp.Options.Add(new DhcpOptionData(DhcpOption.RebindingTime, rebindingBytes));
+
+        // WPAD (Web Proxy Auto-Discovery) option 252
+        if (!string.IsNullOrEmpty(_config.WpadUrl))
+        {
+            var wpadData = System.Text.Encoding.ASCII.GetBytes(_config.WpadUrl);
+            resp.Options.Add(new DhcpOptionData(DhcpOption.Wpad, wpadData));
+            _logger.Info("DHCP", $"Including WPAD option 252: {_config.WpadUrl} ({wpadData.Length} bytes)");
+        }
+        else
+        {
+            _logger.Warning("DHCP", "WPAD URL is empty, skipping option 252");
+        }
 
         return resp;
     }

@@ -19,6 +19,7 @@ public static class DhcpOption
     public const byte RenewalTime      = 58;
     public const byte RebindingTime    = 59;
     public const byte ClientIdentifier = 61;
+    public const byte Wpad             = 252;  // Web Proxy Auto-Discovery (RFC 8200)
     public const byte End              = 255;
     public const byte Pad              = 0;
 }
