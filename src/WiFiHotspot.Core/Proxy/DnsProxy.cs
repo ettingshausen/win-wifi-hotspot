@@ -18,7 +18,7 @@ public class DnsProxy : IDisposable
 {
     private readonly AppLogger _logger;
     private readonly string[] _upstreamDns;
-    private readonly IPAddress _wpadIp;
+    private IPAddress _wpadIp;
     private Socket? _udpSocket;
     private Socket? _tcpListener;
     private CancellationTokenSource? _cts;
@@ -28,6 +28,14 @@ public class DnsProxy : IDisposable
         _logger = logger;
         _upstreamDns = upstreamDns.Length > 0 ? upstreamDns : ["8.8.8.8", "114.114.114.114"];
         _wpadIp = wpadIp ?? IPAddress.Parse("192.168.137.1");
+    }
+
+    /// <summary>
+    /// Update the WPAD response IP at runtime (after hotspot adapter detection).
+    /// </summary>
+    public void UpdateWpadIp(IPAddress ip)
+    {
+        _wpadIp = ip;
     }
 
     public async Task StartAsync(string bindAddress, int port, CancellationToken ct = default)

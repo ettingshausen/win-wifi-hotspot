@@ -17,13 +17,14 @@ namespace WiFiHotspot.Core.Proxy;
 public class ProxyServer : IDisposable
 {
     private readonly AppLogger _logger;
-    private readonly string _proxyHost;
+    private string _proxyHost;
     private readonly int _proxyPort;
     private readonly NatTable? _natTable;
     private TcpListener? _listener;
     private TcpListener? _portalListener;
     private CancellationTokenSource? _cts;
     private long _requestCount;
+    private int _socksPort = 1080;
 
     /// <summary>
     /// Enterprise IP ranges that should be routed through VPN.
@@ -43,6 +44,17 @@ public class ProxyServer : IDisposable
         _proxyHost = proxyHost;
         _proxyPort = proxyPort;
         _natTable = natTable;
+    }
+
+    /// <summary>
+    /// Update the proxy host IP and SOCKS port at runtime (after hotspot adapter detection).
+    /// Windows Mobile Hotspot always uses 192.168.137.1, but this ensures
+    /// correctness if the platform behavior ever changes.
+    /// </summary>
+    public void UpdateProxyHost(string host, int socksPort = 1080)
+    {
+        _proxyHost = host;
+        _socksPort = socksPort;
     }
 
     public async Task StartAsync(CancellationToken ct = default)
@@ -284,7 +296,7 @@ public class ProxyServer : IDisposable
         sb.AppendLine("  <div class=\"card\">");
         sb.AppendLine("    <h2>🔌 SOCKS5 代理</h2>");
         sb.AppendLine("    <p>支持非 HTTP 流量的 SOCKS5 代理：</p>");
-        sb.AppendLine($"    <div class=\"proxy-addr\">{_proxyHost}:1080</div>");
+        sb.AppendLine($"    <div class=\"proxy-addr\">{_proxyHost}:{_socksPort}</div>");
         sb.AppendLine("  </div>");
         // Footer
         sb.AppendLine("  <div class=\"card\" style=\"background:#f5f5f7;box-shadow:none;\">");

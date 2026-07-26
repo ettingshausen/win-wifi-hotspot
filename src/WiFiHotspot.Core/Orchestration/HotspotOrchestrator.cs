@@ -103,6 +103,12 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             OnLog("Waiting for adapter to stabilize...");
             await Task.Delay(2000, ct);
 
+            // Update proxy components with the detected hotspot IP.
+            // Windows Mobile Hotspot always uses 192.168.137.1, but this ensures
+            // correctness if the platform behavior ever changes.
+            _proxyServer.UpdateProxyHost(hotspotIp);
+            _dnsProxy.UpdateWpadIp(System.Net.IPAddress.Parse(hotspotIp));
+
             // Step 3.5: Add "wpad" to HOSTS file for DNS-based WPAD discovery
             // iOS falls back to DNS-based WPAD when DHCP option 252 is not picked up
             OnLog("Configuring WPAD DNS resolution...");
@@ -125,7 +131,8 @@ public class HotspotOrchestrator : IHotspotOrchestrator
                 // Domain name for WPAD discovery: clients query "wpad.local" → DNS proxy → 192.168.137.1
                 DomainName = "local",
                 // WPAD URL for DHCP option 252 (automatic proxy discovery)
-                WpadUrl = $"http://{hotspotIp}:8080/wpad.dat",
+                // Points to port 80 where the setup portal serves /wpad.dat
+                WpadUrl = $"http://{hotspotIp}/wpad.dat",
             };
 
             OnLog("Starting DHCP server...");
