@@ -88,6 +88,7 @@ public partial class MainWindowViewModel : ObservableObject
                 },
                 SourceAdapterId = Config.SelectedAdapter?.Id ?? "",
                 SourceAdapterName = Config.SelectedAdapter?.Name ?? "",
+                ProxyEnabled = Config.ProxyEnabled,
             };
 
             try
@@ -118,9 +119,10 @@ public partial class MainWindowViewModel : ObservableObject
         Status.AdapterName = IsRunning ? (Config.SelectedAdapter?.Name ?? "-") : "-";
         Status.ClientCountText = IsRunning ? "0" : "-";
 
-        // SOCKS5 proxy status
+        // SOCKS5 proxy status (only when proxy is enabled)
         Status.Socks5ProxyRunning = _orchestrator.Socks5ProxyRunning;
         Status.Socks5ProxyAddress = _orchestrator.Socks5ProxyAddress;
         Status.Socks5ActiveConnections = _orchestrator.Socks5ProxyActiveConnections;
+        Status.ProxyEnabled = IsRunning && Config.ProxyEnabled;
     }
 }

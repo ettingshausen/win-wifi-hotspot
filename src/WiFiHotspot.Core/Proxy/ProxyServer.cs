@@ -161,6 +161,13 @@ public class ProxyServer : IDisposable
                 return;
             }
 
+            // Terminal proxy setup script (one-line curl | bash)
+            if (firstLine.StartsWith("GET /setup-terminal.sh"))
+            {
+                await ServeTerminalSetupScript(stream, ct);
+                return;
+            }
+
             // iOS/macOS captive portal detection endpoints
             if (IsCaptivePortalCheck(firstLine))
             {
@@ -227,6 +234,75 @@ public class ProxyServer : IDisposable
         _logger.Info("Portal", "Served setup wizard");
     }
 
+    private async Task ServeTerminalSetupScript(NetworkStream stream, CancellationToken ct)
+    {
+        var script = GenerateTerminalSetupScript();
+        var response = $"HTTP/1.1 200 OK\r\n" +
+                       $"Content-Type: text/x-shellscript; charset=utf-8\r\n" +
+                       $"Content-Length: {Encoding.UTF8.GetByteCount(script)}\r\n" +
+                       $"Content-Disposition: inline; filename=\"setup-proxy.sh\"\r\n" +
+                       $"Cache-Control: no-cache\r\n" +
+                       $"Connection: close\r\n\r\n{script}";
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(response), ct);
+        _logger.Info("Portal", "Served terminal setup script");
+    }
+
+    private string GenerateTerminalSetupScript()
+    {
+        var httpProxy = $"http://{_proxyHost}:{_proxyPort}";
+        return $"""
+            #!/bin/bash
+            # WiFi VPN Hotspot — Terminal Proxy Setup
+            # Usage: curl -s http://{_proxyHost}/setup-terminal.sh | bash
+
+            PROXY="{httpProxy}"
+            PROFILE="$HOME/.zshrc"
+
+            # Detect shell
+            if [ -n "$BASH_VERSION" ]; then
+                PROFILE="$HOME/.bash_profile"
+                [ -f "$HOME/.bashrc" ] && PROFILE="$HOME/.bashrc"
+            elif [ -n "$ZSH_VERSION" ]; then
+                PROFILE="$HOME/.zshrc"
+            fi
+
+            echo "=== WiFi VPN Hotspot — Terminal Proxy Setup ==="
+            echo ""
+            echo "Proxy: $PROXY"
+            echo "Config: $PROFILE"
+            echo ""
+
+            # Set for current session
+            export http_proxy="$PROXY"
+            export https_proxy="$PROXY"
+            export all_proxy="$PROXY"
+            export no_proxy="localhost,127.0.0.1,192.168.137.1"
+
+            # Persist to shell profile
+            MARKER="# WiFiHotspot Proxy"
+            if grep -q "$MARKER" "$PROFILE" 2>/dev/null; then
+                echo "[✓] Proxy already configured in $PROFILE"
+            else
+                cat >> "$PROFILE" << EOF
+
+            $MARKER
+            export http_proxy="$PROXY"
+            export https_proxy="$PROXY"
+            export all_proxy="$PROXY"
+            export no_proxy="localhost,127.0.0.1,192.168.137.1"
+            EOF
+                echo "[✓] Proxy settings added to $PROFILE"
+            fi
+
+            echo ""
+            echo "Done! Open a new terminal or run: source $PROFILE"
+            echo ""
+            echo "Test: curl http://172.16.6.114:3000/"
+            echo ""
+            echo "To remove: grep -v '$MARKER' $PROFILE | grep -v 'proxy' > /tmp/rc && mv /tmp/rc $PROFILE"
+            """;
+    }
+
     private string GenerateSetupWizardHtml()
     {
         // Use regular string building to avoid raw-string-literal conflicts with CSS braces
@@ -258,6 +334,7 @@ public class ProxyServer : IDisposable
         sb.AppendLine(".tab-content { display: none; }");
         sb.AppendLine(".tab-content.active { display: block; }");
         sb.AppendLine(".note { font-size: 13px; color: #86868b; margin-top: 8px; }");
+        sb.AppendLine(".code-block { background: #1d1d1f; color: #30d158; border-radius: 8px; padding: 12px 16px; font-family: 'SF Mono', 'Menlo', monospace; font-size: 13px; margin: 8px 0; line-height: 1.6; overflow-x: auto; user-select: all; }");
         sb.AppendLine("a { color: #0071e3; text-decoration: none; }");
         sb.AppendLine("</style>");
         sb.AppendLine("</head>");
@@ -271,6 +348,7 @@ public class ProxyServer : IDisposable
         sb.AppendLine("    <div class=\"tabs\">");
         sb.AppendLine("      <button class=\"tab active\" onclick=\"showTab('ios')\">iPhone/iPad</button>");
         sb.AppendLine("      <button class=\"tab\" onclick=\"showTab('mac')\">Mac</button>");
+        sb.AppendLine("      <button class=\"tab\" onclick=\"showTab('terminal')\">终端</button>");
         sb.AppendLine("      <button class=\"tab\" onclick=\"showTab('auto')\">自动配置</button>");
         sb.AppendLine("    </div>");
         // iOS tab
@@ -285,6 +363,18 @@ public class ProxyServer : IDisposable
         sb.AppendLine("      <div class=\"step\"><div class=\"step-num\">1</div><div class=\"step-content\"><p><b>系统设置 → 网络 → Wi-Fi → 详细信息 → 代理</b></p></div></div>");
         sb.AppendLine($"      <div class=\"step\"><div class=\"step-num\">2</div><div class=\"step-content\"><p>勾选 <b>Web 代理 (HTTP)</b> 和 <b>安全 Web 代理 (HTTPS)</b></p><div class=\"proxy-addr\">{_proxyHost}:{_proxyPort}</div></div></div>");
         sb.AppendLine("      <div class=\"step\"><div class=\"step-num\">3</div><div class=\"step-content\"><p><b>好 → 应用</b> — 完成！</p><p class=\"note\">💡 Mac 也支持自动代理发现：勾选「自动代理发现」即可通过 WPAD 自动配置。</p></div></div>");
+        sb.AppendLine("    </div>");
+        // Terminal tab
+        sb.AppendLine("    <div id=\"tab-terminal\" class=\"tab-content\">");
+        sb.AppendLine("      <div class=\"step\"><div class=\"step-num\">1</div><div class=\"step-content\"><p><b>一键配置（推荐）</b></p><p>在终端中运行以下命令：</p>");
+        sb.AppendLine($"        <div class=\"code-block\">curl -s http://{_proxyHost}/setup-terminal.sh | bash</div>");
+        sb.AppendLine("      </div></div>");
+        sb.AppendLine("      <div class=\"step\"><div class=\"step-num\">2</div><div class=\"step-content\"><p><b>或手动设置</b></p><p>临时生效（当前终端）：</p>");
+        sb.AppendLine($"        <div class=\"code-block\">export http_proxy=http://{_proxyHost}:{_proxyPort}<br/>export https_proxy=http://{_proxyHost}:{_proxyPort}</div>");
+        sb.AppendLine("        <p>永久生效：</p>");
+        sb.AppendLine($"        <div class=\"code-block\">echo 'export http_proxy=http://{_proxyHost}:{_proxyPort}' &gt;&gt; ~/.zshrc<br/>echo 'export https_proxy=http://{_proxyHost}:{_proxyPort}' &gt;&gt; ~/.zshrc<br/>source ~/.zshrc</div>");
+        sb.AppendLine("      </div></div>");
+        sb.AppendLine("      <div class=\"note\">💡 系统代理设置（浏览器用）不影响终端。终端需要单独配置环境变量。</div>");
         sb.AppendLine("    </div>");
         // Auto tab
         sb.AppendLine("    <div id=\"tab-auto\" class=\"tab-content\">");

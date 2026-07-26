@@ -109,31 +109,43 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             _proxyServer.UpdateProxyHost(hotspotIp);
             _dnsProxy.UpdateWpadIp(System.Net.IPAddress.Parse(hotspotIp));
 
-            // Step 3.5: Add "wpad" to HOSTS file for DNS-based WPAD discovery
-            // iOS falls back to DNS-based WPAD when DHCP option 252 is not picked up
-            OnLog("Configuring WPAD DNS resolution...");
-            await AddWpadHostEntryAsync(hotspotIp);
-            _cleanupActions.Push(() => RemoveWpadHostEntryAsync());
-
-            // Step 4: Configure DHCP
-            // Point DNS to our gateway so DNS queries go through our process → pigeon → VPN tunnel
+            // Step 3.5: WPAD HOSTS + DHCP config (only when proxy is enabled)
             var upstreamDns = _dns.GetDnsServers(config.SourceAdapterId);
             if (upstreamDns.Count == 0)
                 upstreamDns = _dns.GetDefaultDnsServers();
 
-            var dhcpConfig = new DhcpConfiguration
+            if (config.ProxyEnabled)
             {
-                ServerIp = System.Net.IPAddress.Parse(hotspotIp),
-                Gateway = System.Net.IPAddress.Parse(hotspotIp),
-                // DNS points to our gateway (192.168.137.1) — our DNS proxy listens here
-                // DNS queries from clients → our process → pigeon intercepts → VPN tunnel
-                DnsServers = [System.Net.IPAddress.Parse(hotspotIp)],
-                // Domain name for WPAD discovery: clients query "wpad.local" → DNS proxy → 192.168.137.1
-                DomainName = "local",
-                // WPAD URL for DHCP option 252 (automatic proxy discovery)
-                // Points to port 80 where the setup portal serves /wpad.dat
-                WpadUrl = $"http://{hotspotIp}/wpad.dat",
-            };
+                // Add "wpad" to HOSTS file for DNS-based WPAD discovery
+                OnLog("Configuring WPAD DNS resolution...");
+                await AddWpadHostEntryAsync(hotspotIp);
+                _cleanupActions.Push(() => RemoveWpadHostEntryAsync());
+            }
+
+            // Step 4: Configure DHCP
+            DhcpConfiguration dhcpConfig;
+            if (config.ProxyEnabled)
+            {
+                // DNS points to our gateway — DNS proxy intercepts queries → VPN tunnel
+                dhcpConfig = new DhcpConfiguration
+                {
+                    ServerIp = System.Net.IPAddress.Parse(hotspotIp),
+                    Gateway = System.Net.IPAddress.Parse(hotspotIp),
+                    DnsServers = [System.Net.IPAddress.Parse(hotspotIp)],
+                    DomainName = "local",
+                    WpadUrl = $"http://{hotspotIp}/wpad.dat",
+                };
+            }
+            else
+            {
+                // No proxy — pass upstream DNS directly to clients
+                dhcpConfig = new DhcpConfiguration
+                {
+                    ServerIp = System.Net.IPAddress.Parse(hotspotIp),
+                    Gateway = System.Net.IPAddress.Parse(hotspotIp),
+                    DnsServers = upstreamDns.ToArray(),
+                };
+            }
 
             OnLog("Starting DHCP server...");
             await _dhcp.StartAsync(dhcpConfig, hotspotIp);
@@ -149,64 +161,65 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             await _nat.ConfigureFirewallRulesAsync("192.168.137.0/24");
             _cleanupActions.Push(() => _nat.RemoveFirewallRulesAsync());
 
-            // Step 7: Start transparent proxy (WinDivert packet interception)
-            // Intercepts TCP connections from hotspot clients to enterprise IPs,
-            // redirects to our proxy process → pigeon.sys intercepts → VPN tunnel
-            // This is the primary mechanism for zero-config VPN sharing
-            OnLog("Starting transparent proxy (WinDivert)...");
-            try
+            // Steps 7-10: Proxy components (only when proxy is enabled)
+            if (config.ProxyEnabled)
             {
-                await _transparentProxy.StartAsync(ct);
-                _cleanupActions.Push(() => _transparentProxy.StopAsync());
-                OnLog("Transparent proxy: enterprise traffic → local proxy → VPN tunnel");
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning("Orchestrator", $"Transparent proxy failed: {ex.Message}");
-                OnLog($"Transparent proxy: unavailable ({ex.Message})");
-            }
+                // Step 7: Transparent proxy (WinDivert packet interception)
+                OnLog("Starting transparent proxy (WinDivert)...");
+                try
+                {
+                    await _transparentProxy.StartAsync(ct);
+                    _cleanupActions.Push(() => _transparentProxy.StopAsync());
+                    OnLog("Transparent proxy: enterprise traffic → local proxy → VPN tunnel");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning("Orchestrator", $"Transparent proxy failed: {ex.Message}");
+                    OnLog($"Transparent proxy: unavailable ({ex.Message})");
+                }
 
-            // Step 8: Start DNS proxy on hotspot IP with SO_REUSEADDR
-            // SO_REUSEADDR lets us share port 53 with Windows Dnscache (svchost).
-            // Binding to the specific hotspot IP ensures queries for 192.168.137.1
-            // go to our socket (most-specific match beats svchost's 0.0.0.0:53).
-            // This enables WPAD DNS discovery: "wpad" queries → return gateway IP.
-            try
-            {
-                await _dnsProxy.StartAsync(hotspotIp, 53, ct);
-                _cleanupActions.Push(() => _dnsProxy.StopAsync());
-                OnLog($"DNS proxy: {hotspotIp}:53 → upstream (WPAD DNS intercept active)");
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning("Orchestrator", $"DNS proxy failed: {ex.Message}");
-                OnLog($"DNS proxy: unavailable ({ex.Message})");
-            }
+                // Step 8: DNS proxy (SO_REUSEADDR, WPAD intercept)
+                try
+                {
+                    await _dnsProxy.StartAsync(hotspotIp, 53, ct);
+                    _cleanupActions.Push(() => _dnsProxy.StopAsync());
+                    OnLog($"DNS proxy: {hotspotIp}:53 → upstream (WPAD DNS intercept active)");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning("Orchestrator", $"DNS proxy failed: {ex.Message}");
+                    OnLog($"DNS proxy: unavailable ({ex.Message})");
+                }
 
-            // Step 9: Start HTTP proxy + setup wizard (port 8080 proxy, port 80 portal)
-            try
-            {
-                await _proxyServer.StartAsync(ct);
-                _cleanupActions.Push(() => _proxyServer.StopAsync());
-                OnLog($"HTTP proxy: 0.0.0.0:8080 + setup portal: 0.0.0.0:80");
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning("Orchestrator", $"HTTP proxy failed: {ex.Message}");
-                OnLog($"HTTP proxy: unavailable ({ex.Message})");
-            }
+                // Step 9: HTTP proxy + setup wizard (port 8080 proxy, port 80 portal)
+                try
+                {
+                    await _proxyServer.StartAsync(ct);
+                    _cleanupActions.Push(() => _proxyServer.StopAsync());
+                    OnLog($"HTTP proxy: 0.0.0.0:8080 + setup portal: 0.0.0.0:80");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning("Orchestrator", $"HTTP proxy failed: {ex.Message}");
+                    OnLog($"HTTP proxy: unavailable ({ex.Message})");
+                }
 
-            // Step 10: Start SOCKS5 proxy (fallback for non-HTTP traffic)
-            try
-            {
-                await _socks5.StartAsync("0.0.0.0", 1080, ct);
-                Socks5ProxyAddress = $"{hotspotIp}:1080";
-                _cleanupActions.Push(() => _socks5.StopAsync());
-                OnLog($"SOCKS5 proxy: {hotspotIp}:1080");
+                // Step 10: SOCKS5 proxy (fallback for non-HTTP traffic)
+                try
+                {
+                    await _socks5.StartAsync("0.0.0.0", 1080, ct);
+                    Socks5ProxyAddress = $"{hotspotIp}:1080";
+                    _cleanupActions.Push(() => _socks5.StopAsync());
+                    OnLog($"SOCKS5 proxy: {hotspotIp}:1080");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning("Orchestrator", $"SOCKS5 proxy failed: {ex.Message}");
+                }
             }
-            catch (Exception ex)
+            else
             {
-                _logger.Warning("Orchestrator", $"SOCKS5 proxy failed: {ex.Message}");
+                OnLog("Proxy disabled — hotspot-only mode (no DNS/HTTP/SOCKS5 proxy)");
             }
 
             SetState(OrchestratorState.Running);

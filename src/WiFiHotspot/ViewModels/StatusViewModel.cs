@@ -34,6 +34,9 @@ public partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     private int _socks5ActiveConnections;
 
+    [ObservableProperty]
+    private bool _proxyEnabled;
+
     public Brush IndicatorBrush => IsRunning ? RunningBrush : StoppedBrush;
     public Brush Socks5IndicatorBrush => Socks5ProxyRunning ? RunningBrush : StoppedBrush;
 }

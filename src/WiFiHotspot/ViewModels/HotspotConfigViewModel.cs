@@ -19,6 +19,9 @@ public partial class HotspotConfigViewModel : ObservableObject
     [ObservableProperty]
     private string _selectedBand = "自动";
 
+    [ObservableProperty]
+    private bool _proxyEnabled;
+
     public ObservableCollection<NetworkAdapter> AvailableAdapters { get; } = new();
     public ObservableCollection<string> AvailableBands { get; } = new() { "自动", "2.4 GHz", "5 GHz" };
 }

@@ -8,13 +8,15 @@
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource WindowBackgroundBrush}">
 
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />   <!-- Status bar -->
-            <RowDefinition Height="16" />
-            <RowDefinition Height="*" />      <!-- Main content -->
-            <RowDefinition Height="16" />
-            <RowDefinition Height="200" />    <!-- Log panel -->
+            <RowDefinition Height="12" />
+            <RowDefinition Height="*" />      <!-- Tab control -->
         </Grid.RowDefinitions>
 
         <!-- Status Bar -->
@@ -34,111 +36,156 @@
                     <TextBlock Text="{Binding Status.AdapterName}" FontSize="13" Margin="0,0,16,0" />
                     <TextBlock Text="连接设备: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
                     <TextBlock Text="{Binding Devices.DeviceCountText}" FontSize="13" Margin="0,0,16,0" />
-                    <TextBlock Text="SOCKS5: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
-                    <TextBlock Text="{Binding Status.Socks5ProxyAddress}" FontSize="13" Foreground="#10B981" />
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding Status.ProxyEnabled, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="SOCKS5: " Foreground="{StaticResource MutedTextBrush}" FontSize="13" />
+                        <TextBlock Text="{Binding Status.Socks5ProxyAddress}" FontSize="13" Foreground="#10B981" />
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Main Content: Config + Devices -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- Tab Control -->
+        <TabControl Grid.Row="2" Background="Transparent" BorderThickness="0" Padding="0">
+            <TabControl.Resources>
+                <Style TargetType="TabItem">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="TabItem">
+                                <Border x:Name="Border" Background="Transparent"
+                                        Padding="16,8" Cursor="Hand"
+                                        BorderBrush="Transparent" BorderThickness="0,0,0,2">
+                                    <TextBlock x:Name="TextBlock" Text="{TemplateBinding Header}"
+                                               FontSize="14" Foreground="{StaticResource MutedTextBrush}" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="Border" Property="BorderBrush" Value="#0071E3" />
+                                        <Setter TargetName="TextBlock" Property="Foreground" Value="#FFFFFF" />
+                                        <Setter TargetName="TextBlock" Property="FontWeight" Value="SemiBold" />
+                                    </Trigger>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="TextBlock" Property="Foreground" Value="#CCCCCC" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0,0,8,0" />
+                </Style>
+            </TabControl.Resources>
 
-            <!-- Configuration Panel -->
-            <Border Grid.Column="0" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="16">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="热点配置" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
+            <!-- Tab 1: 配置 -->
+            <TabItem Header="配置">
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="16" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-                        <Button Content="{Binding StartStopButtonText}"
-                                Command="{Binding StartStopCommand}"
-                                HorizontalAlignment="Stretch"
-                                Height="40" FontSize="15" />
-                    </StackPanel>
+                    <!-- Configuration Panel -->
+                    <Border Grid.Column="0" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="16">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="热点配置" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,12" />
 
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="12" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="12" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="12" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+                            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                                <Button Content="{Binding StartStopButtonText}"
+                                        Command="{Binding StartStopCommand}"
+                                        HorizontalAlignment="Stretch"
+                                        Height="40" FontSize="15" />
+                            </StackPanel>
 
-                        <StackPanel Grid.Row="0">
-                            <TextBlock Text="共享适配器" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
-                            <ComboBox ItemsSource="{Binding Config.AvailableAdapters}"
-                                      SelectedItem="{Binding Config.SelectedAdapter}"
-                                      DisplayMemberPath="Name" />
-                        </StackPanel>
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="12" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="12" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="12" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="16" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
 
-                        <StackPanel Grid.Row="2">
-                            <TextBlock Text="WiFi 名称 (SSID)" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding Config.Ssid, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
+                                <StackPanel Grid.Row="0">
+                                    <TextBlock Text="共享适配器" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Config.AvailableAdapters}"
+                                              SelectedItem="{Binding Config.SelectedAdapter}"
+                                              DisplayMemberPath="Name" />
+                                </StackPanel>
 
-                        <StackPanel Grid.Row="4">
-                            <TextBlock Text="WiFi 密码" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
-                            <TextBox Text="{Binding Config.Password, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
+                                <StackPanel Grid.Row="2">
+                                    <TextBlock Text="WiFi 名称 (SSID)" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding Config.Ssid, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
 
-                        <StackPanel Grid.Row="6">
-                            <TextBlock Text="频段" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
-                            <ComboBox ItemsSource="{Binding Config.AvailableBands}"
-                                      SelectedItem="{Binding Config.SelectedBand}" />
-                        </StackPanel>
-                    </Grid>
-                </DockPanel>
-            </Border>
+                                <StackPanel Grid.Row="4">
+                                    <TextBlock Text="WiFi 密码" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding Config.Password, UpdateSourceTrigger=PropertyChanged}" />
+                                </StackPanel>
 
-            <!-- Connected Devices Panel -->
-            <Border Grid.Column="2" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="16">
-                <DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
-                        <TextBlock Text="已连接设备" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding Devices.DeviceCountText}" FontSize="12"
-                                   Foreground="{StaticResource MutedTextBrush}" Margin="8,2,0,0" />
-                    </StackPanel>
+                                <StackPanel Grid.Row="6">
+                                    <TextBlock Text="频段" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Config.AvailableBands}"
+                                              SelectedItem="{Binding Config.SelectedBand}" />
+                                </StackPanel>
 
-                    <DataGrid ItemsSource="{Binding Devices.Devices}"
-                              VerticalAlignment="Stretch"
-                              HeadersVisibility="Column">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="IP 地址" Binding="{Binding IpAddress}" Width="130" />
-                            <DataGridTextColumn Header="MAC 地址" Binding="{Binding MacAddress}" Width="140" />
-                            <DataGridTextColumn Header="主机名" Binding="{Binding Hostname}" Width="*" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </DockPanel>
-            </Border>
-        </Grid>
+                                <CheckBox Grid.Row="8" Content="启用 VPN 代理共享（DNS + HTTP + SOCKS5）"
+                                          IsChecked="{Binding Config.ProxyEnabled}"
+                                          FontSize="13" VerticalContentAlignment="Center" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
 
-        <!-- Log Panel -->
-        <Border Grid.Row="4" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="12">
-            <DockPanel>
-                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <TextBlock Text="日志" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button DockPanel.Dock="Right" Content="清空" Command="{Binding Log.ClearCommand}"
-                            HorizontalAlignment="Right" Padding="8,4" FontSize="12" />
-                </DockPanel>
-                <ListBox ItemsSource="{Binding Log.LogEntries}"
-                         Background="Transparent" BorderThickness="0"
-                         Foreground="{StaticResource MutedTextBrush}"
-                         FontFamily="Consolas" FontSize="11.5"
-                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <TextBlock Text="{Binding FormattedMessage}" TextWrapping="Wrap" />
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
-        </Border>
+                    <!-- Connected Devices Panel -->
+                    <Border Grid.Column="2" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="16">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock Text="已连接设备" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Devices.DeviceCountText}" FontSize="12"
+                                           Foreground="{StaticResource MutedTextBrush}" Margin="8,2,0,0" />
+                            </StackPanel>
+
+                            <DataGrid ItemsSource="{Binding Devices.Devices}"
+                                      VerticalAlignment="Stretch"
+                                      HeadersVisibility="Column">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="IP 地址" Binding="{Binding IpAddress}" Width="130" />
+                                    <DataGridTextColumn Header="MAC 地址" Binding="{Binding MacAddress}" Width="140" />
+                                    <DataGridTextColumn Header="主机名" Binding="{Binding Hostname}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 2: 日志 -->
+            <TabItem Header="日志">
+                <Border Margin="0,8,0,0" Background="{StaticResource CardBackgroundBrush}" CornerRadius="8" Padding="12">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="运行日志" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right" Content="清空" Command="{Binding Log.ClearCommand}"
+                                    HorizontalAlignment="Right" Padding="8,4" FontSize="12" />
+                        </DockPanel>
+                        <ListBox ItemsSource="{Binding Log.LogEntries}"
+                                 Background="Transparent" BorderThickness="0"
+                                 Foreground="{StaticResource MutedTextBrush}"
+                                 FontFamily="Consolas" FontSize="11.5"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding FormattedMessage}" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+        </TabControl>
     </Grid>
 </Window>
