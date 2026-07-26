@@ -2,11 +2,11 @@
 
 ## 背景
 
-目标：通过 Windows 11 WiFi 热点共享云舒（YunShu）零信任 VPN 连接，让连接热点的设备（iPhone、Mac）能访问企业内网资源，实现**零配置**（连上就能用）。
+目标：通过 Windows 11 WiFi 热点共享云枢（YunShu）零信任 VPN 连接，让连接热点的设备（iPhone、Mac）能访问企业内网资源，实现**零配置**（连上就能用）。
 
 ## 核心挑战：pigeon.sys 按进程拦截
 
-云舒 VPN 的 WFP 驱动 `pigeon.sys`（v1.7.0.2）按**进程身份**拦截流量：
+云枢 VPN 的 WFP 驱动 `pigeon.sys`（v1.7.0.2）按**进程身份**拦截流量：
 
 - ✅ 用户进程（如 WiFiHotspot.exe、Edge）的出站连接 → 被拦截 → 走 VPN 隧道
 - ❌ System 进程的出站连接 → 不拦截 → 直连（企业 IP 不可达）

@@ -4,7 +4,7 @@ Windows 11 WiFi 热点管理工具，支持通过热点共享企业 VPN 连接�
 
 ## 功能特性
 
-- **VPN 共享** — 通过 HTTP/SOCKS5 代理将云舒等零信任 VPN 共享给热点客户端
+- **VPN 共享** — 通过 HTTP/SOCKS5 代理将云枢等零信任 VPN 共享给热点客户端
 - **WPAD 自动发现** — DNS-based WPAD + DHCP option 252，客户端开启「自动代理」即可免配置
 - **自建 DHCP 服务器** — 替代 ICS 的 DHCP 分配器，支持 WPAD option 252 / 域名 option 15
 - **DNS 代理** — SO_REUSEADDR 共享 port 53，拦截 WPAD DNS 查询，转发企业 DNS 到 VPN
@@ -17,7 +17,7 @@ Windows 11 WiFi 热点管理工具，支持通过热点共享企业 VPN 连接�
 
 ### 问题：pigeon.sys 按进程拦截
 
-云舒 VPN 的 WFP 驱动 `pigeon.sys` 按进程身份拦截流量——用户进程的出站连接走 VPN 隧道，System 进程的流量被忽略。WinNAT 转发的热点流量归属 System 进程，因此无法到达企业内网。
+云枢 VPN 的 WFP 驱动 `pigeon.sys` 按进程身份拦截流量——用户进程的出站连接走 VPN 隧道，System 进程的流量被忽略。WinNAT 转发的热点流量归属 System 进程，因此无法到达企业内网。
 
 ### 解决：用户进程代理 + WPAD 零配置
 

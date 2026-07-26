@@ -390,7 +390,7 @@ public class ProxyServer : IDisposable
         sb.AppendLine("  </div>");
         // Footer
         sb.AppendLine("  <div class=\"card\" style=\"background:#f5f5f7;box-shadow:none;\">");
-        sb.AppendLine("    <p class=\"note\"><b>工作原理：</b>配置代理后，设备的网络请求通过本机的云舒 VPN 隧道转发到企业内网。无需在客户端安装任何软件。</p>");
+        sb.AppendLine("    <p class=\"note\"><b>工作原理：</b>配置代理后，设备的网络请求通过本机的云枢 VPN 隧道转发到企业内网。无需在客户端安装任何软件。</p>");
         sb.AppendLine("  </div>");
         sb.AppendLine("</div>");
         sb.AppendLine("<script>");
