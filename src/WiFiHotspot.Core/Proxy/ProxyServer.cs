@@ -19,7 +19,6 @@ public class ProxyServer : IDisposable
     private readonly AppLogger _logger;
     private string _proxyHost;
     private readonly int _proxyPort;
-    private readonly NatTable? _natTable;
     private TcpListener? _listener;
     private TcpListener? _portalListener;
     private CancellationTokenSource? _cts;
@@ -38,12 +37,11 @@ public class ProxyServer : IDisposable
 
     public long RequestCount => Interlocked.Read(ref _requestCount);
 
-    public ProxyServer(AppLogger logger, string proxyHost, int proxyPort, NatTable? natTable = null)
+    public ProxyServer(AppLogger logger, string proxyHost, int proxyPort)
     {
         _logger = logger;
         _proxyHost = proxyHost;
         _proxyPort = proxyPort;
-        _natTable = natTable;
     }
 
     /// <summary>
@@ -414,17 +412,6 @@ public class ProxyServer : IDisposable
         var clientPort = clientEp?.Port ?? 0;
         _logger.Debug("Proxy", $"[{reqId}] Connection from {clientIp}:{clientPort}");
 
-        // Check NAT table for transparent proxy mode (WinDivert redirect)
-        var natEntry = _natTable is not null && clientIp is not null
-            ? _natTable.Lookup(clientIp, clientPort) : null;
-
-        if (natEntry is not null)
-        {
-            _logger.Info("Proxy", $"[{reqId}] TRANSPARENT: {clientIp}:{clientPort} → {natEntry.OriginalDstIp}:{natEntry.OriginalDstPort}");
-            await HandleTransparentAsync(client, natEntry, reqId, ct);
-            return;
-        }
-
         try
         {
             using var stream = client.GetStream();
@@ -679,58 +666,6 @@ public class ProxyServer : IDisposable
             await RelayStream(targetStream, clientStream, ct);
         }
         catch { }
-    }
-
-    /// <summary>
-    /// Handle transparent proxy connection (WinDivert redirected).
-    /// Client connected to what it thinks is the enterprise server, but was redirected to us.
-    /// Simply relay all traffic to the original destination through VPN tunnel.
-    /// </summary>
-    private async Task HandleTransparentAsync(TcpClient client, NatEntry natEntry,
-        long reqId, CancellationToken ct)
-    {
-        try
-        {
-            using var stream = client.GetStream();
-            stream.ReadTimeout = 30_000;
-
-            // Connect to original destination from our process → pigeon intercepts → VPN
-            using var target = new TcpClient();
-            target.NoDelay = true;
-            using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connectCts.CancelAfter(15_000);
-
-            try
-            {
-                await target.ConnectAsync(natEntry.OriginalDstIp, natEntry.OriginalDstPort, connectCts.Token);
-                _logger.Info("Proxy", $"[{reqId}] Connected to {natEntry.OriginalDstIp}:{natEntry.OriginalDstPort}");
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning("Proxy", $"[{reqId}] Transparent connect to {natEntry.OriginalDstIp}:{natEntry.OriginalDstPort} failed: {ex.Message}");
-                return;
-            }
-
-            var targetStream = target.GetStream();
-
-            // Bidirectional relay (handles HTTP, HTTPS/TLS, and any TCP protocol)
-            await Task.WhenAll(
-                RelayStream(stream, targetStream, ct),
-                RelayStream(targetStream, stream, ct)
-            );
-        }
-        catch (Exception ex)
-        {
-            _logger.Debug("Proxy", $"[{reqId}] Transparent error: {ex.Message}");
-        }
-        finally
-        {
-            // Remove NAT entry when connection closes
-            var ep = client.Client.RemoteEndPoint as System.Net.IPEndPoint;
-            if (ep is not null && _natTable is not null)
-                _natTable.Remove(ep.Address, ep.Port);
-            client.Close();
-        }
     }
 
     private static async Task RelayStream(NetworkStream src, NetworkStream dst, CancellationToken ct)

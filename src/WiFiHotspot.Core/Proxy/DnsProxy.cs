@@ -223,7 +223,7 @@ public class DnsProxy : IDisposable
             return BuildDnsResponse(query, _wpadIp);
         }
 
-        // Forward to upstream DNS (from our process → pigeon intercepts → VPN tunnel)
+        // Forward to upstream DNS (per-query socket — UDP has no connection overhead)
         foreach (var upstream in _upstreamDns)
         {
             try
@@ -232,7 +232,8 @@ public class DnsProxy : IDisposable
                 upstreamSocket.ReceiveTimeout = 5000;
                 upstreamSocket.SendTimeout = 3000;
 
-                await upstreamSocket.SendToAsync(query, new IPEndPoint(IPAddress.Parse(upstream), 53));
+                var upstreamEp = new IPEndPoint(IPAddress.Parse(upstream), 53);
+                await upstreamSocket.SendToAsync(query, upstreamEp);
 
                 var response = new byte[4096];
                 var received = await upstreamSocket.ReceiveAsync(response);

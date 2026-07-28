@@ -28,17 +28,6 @@ public static class ServiceRegistration
         services.AddSingleton<INatManager, WinNatManager>();
         services.AddSingleton<ISocks5Proxy, Socks5Proxy>();
 
-        // NAT table (shared between TransparentProxy and ProxyServer)
-        services.AddSingleton<NatTable>();
-
-        // Transparent proxy (WinDivert packet-level interception for zero-config VPN sharing)
-        services.AddSingleton<TransparentProxy>(sp =>
-            new TransparentProxy(
-                sp.GetRequiredService<AppLogger>(),
-                sp.GetRequiredService<NatTable>(),
-                System.Net.IPAddress.Parse("192.168.137.1"),
-                8080));
-
         services.AddSingleton<DnsProxy>(sp =>
             new DnsProxy(
                 sp.GetRequiredService<AppLogger>(),
@@ -47,8 +36,7 @@ public static class ServiceRegistration
         services.AddSingleton<ProxyServer>(sp =>
             new ProxyServer(
                 sp.GetRequiredService<AppLogger>(),
-                "192.168.137.1", 8080,
-                sp.GetRequiredService<NatTable>()));
+                "192.168.137.1", 8080));
         services.AddSingleton<RoutingManager>();
         services.AddSingleton<FirewallManager>();
 

@@ -18,7 +18,6 @@ public class HotspotOrchestrator : IHotspotOrchestrator
     private readonly ISocks5Proxy _socks5;
     private readonly DnsProxy _dnsProxy;
     private readonly ProxyServer _proxyServer;
-    private readonly TransparentProxy _transparentProxy;
 
     private readonly Stack<Func<Task>> _cleanupActions = new();
     private bool _disposed;
@@ -42,8 +41,7 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         DnsResolver dns,
         ISocks5Proxy socks5,
         DnsProxy dnsProxy,
-        ProxyServer proxyServer,
-        TransparentProxy transparentProxy)
+        ProxyServer proxyServer)
     {
         _logger = logger;
         _hotspot = hotspot;
@@ -54,7 +52,6 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         _socks5 = socks5;
         _dnsProxy = dnsProxy;
         _proxyServer = proxyServer;
-        _transparentProxy = transparentProxy;
     }
 
     public async Task StartAsync(HotspotConfiguration config, CancellationToken ct = default)
@@ -164,21 +161,7 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             // Steps 7-10: Proxy components (only when proxy is enabled)
             if (config.ProxyEnabled)
             {
-                // Step 7: Transparent proxy (WinDivert packet interception)
-                OnLog("Starting transparent proxy (WinDivert)...");
-                try
-                {
-                    await _transparentProxy.StartAsync(ct);
-                    _cleanupActions.Push(() => _transparentProxy.StopAsync());
-                    OnLog("Transparent proxy: enterprise traffic → local proxy → VPN tunnel");
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning("Orchestrator", $"Transparent proxy failed: {ex.Message}");
-                    OnLog($"Transparent proxy: unavailable ({ex.Message})");
-                }
-
-                // Step 8: DNS proxy (SO_REUSEADDR, WPAD intercept)
+                // Step 7: DNS proxy (SO_REUSEADDR, WPAD intercept)
                 try
                 {
                     await _dnsProxy.StartAsync(hotspotIp, 53, ct);

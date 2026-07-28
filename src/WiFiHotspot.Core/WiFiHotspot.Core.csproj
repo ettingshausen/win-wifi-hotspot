@@ -3,7 +3,6 @@
   <PropertyGroup>
     <RootNamespace>WiFiHotspot.Core</RootNamespace>
     <AssemblyName>WiFiHotspot.Core</AssemblyName>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <NoWarn>CS0436</NoWarn>
     <CsWinRTIncludes>Windows.Networking.NetworkOperators</CsWinRTIncludes>
     <CsWinRTExcludes>Windows.Networking.Connectivity.NetworkAdapter</CsWinRTExcludes>
@@ -12,8 +11,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.1.6" />
     <PackageReference Include="System.Text.Json" Version="9.0.0" />
-    <PackageReference Include="WindivertDotnet" Version="1.1.2" />
-    <PackageReference Include="Native.WinDivert" Version="2.2.2" />
   </ItemGroup>
 
 </Project>
