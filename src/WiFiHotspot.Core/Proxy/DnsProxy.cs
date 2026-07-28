@@ -6,27 +6,28 @@ namespace WiFiHotspot.Core.Proxy;
 
 /// <summary>
 /// DNS proxy that intercepts DNS queries from hotspot clients.
-/// Uses SO_REUSEADDR to bind UDP port 53 alongside Windows Dnscache (svchost).
+/// Uses the host's system DNS resolver (Dns.GetHostAddresses) for all lookups,
+/// so that VPN clients like YunShu can apply split-DNS and resolve internal domains.
+///
+/// Binds UDP port 53 via SO_REUSEADDR alongside Windows Dnscache (svchost).
 /// When bound to the specific hotspot IP (192.168.137.1), Windows delivers
 /// queries for that IP to our socket (most-specific match wins over 0.0.0.0).
 ///
-/// Runs in WiFiHotspot.exe process so pigeon.sys intercepts outbound DNS
-/// and tunnels through VPN for enterprise DNS resolution.
+/// Runs in WiFiHotspot.exe process so pigeon.sys intercepts DNS resolution
+/// calls and tunnels them through VPN for enterprise DNS.
 /// Also intercepts WPAD DNS queries for automatic proxy discovery.
 /// </summary>
 public class DnsProxy : IDisposable
 {
     private readonly AppLogger _logger;
-    private readonly string[] _upstreamDns;
     private IPAddress _wpadIp;
     private Socket? _udpSocket;
     private Socket? _tcpListener;
     private CancellationTokenSource? _cts;
 
-    public DnsProxy(AppLogger logger, string[] upstreamDns, IPAddress? wpadIp = null)
+    public DnsProxy(AppLogger logger, string[]? upstreamDns = null, IPAddress? wpadIp = null)
     {
         _logger = logger;
-        _upstreamDns = upstreamDns.Length > 0 ? upstreamDns : ["8.8.8.8", "114.114.114.114"];
         _wpadIp = wpadIp ?? IPAddress.Parse("192.168.137.1");
     }
 
@@ -43,9 +44,6 @@ public class DnsProxy : IDisposable
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         // Bind UDP socket with SO_REUSEADDR to share port 53 with svchost.
-        // When binding to a specific IP (hotspot adapter), Windows delivers
-        // queries for that IP to us (most-specific match).
-        // Retry with delays: hotspot adapter IP may not be fully available yet.
         _udpSocket = await BindWithRetryAsync(SocketType.Dgram, bindAddress, port, "UDP", ct);
 
         // Also bind TCP port 53 (svchost doesn't use TCP 53 on Windows 11)
@@ -61,6 +59,7 @@ public class DnsProxy : IDisposable
             _logger.Warning("DNS", $"TCP port {port} unavailable: {ex.Message} (UDP-only, non-critical)");
         }
 
+        _logger.Info("DNS", $"Using system DNS resolver (VPN-aware split DNS)");
         _ = Task.Run(() => UdpReceiveLoop(_cts.Token), _cts.Token);
         await Task.CompletedTask;
     }
@@ -73,7 +72,6 @@ public class DnsProxy : IDisposable
     {
         const int maxRetries = 5;
         var endpoint = new IPEndPoint(IPAddress.Parse(bindAddress), port);
-        Exception? lastEx = null;
 
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
@@ -89,7 +87,6 @@ public class DnsProxy : IDisposable
             }
             catch (Exception ex)
             {
-                lastEx = ex;
                 if (attempt < maxRetries)
                 {
                     _logger.Debug("DNS", $"{label} bind attempt {attempt + 1}/{maxRetries + 1} failed: {ex.Message}, retrying in 1s...");
@@ -133,7 +130,13 @@ public class DnsProxy : IDisposable
                 _ = Task.Run(() => ForwardQuery(data, clientEp!, ct), ct);
             }
             catch (OperationCanceledException) { break; }
-            catch (SocketException) when (ct.IsCancellationRequested) { break; }
+            catch (SocketException ex) when (ct.IsCancellationRequested) { break; }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                // WSAECONNRESET is expected with SO_REUSEADDR shared port.
+                // Occurs when svchost also responds to the same query and the
+                // client sends ICMP Port Unreachable for the duplicate.
+            }
             catch (Exception ex)
             {
                 _logger.Debug("DNS", $"UDP receive error: {ex.Message}");
@@ -209,48 +212,50 @@ public class DnsProxy : IDisposable
     }
 
     /// <summary>
-    /// Process a DNS query: intercept WPAD queries, forward everything else to upstream.
-    /// Shared by both UDP and TCP paths.
+    /// Process a DNS query using the host's system DNS resolver.
+    /// This ensures VPN clients (like YunShu) can apply split-DNS policies
+    /// and resolve internal enterprise domains correctly.
     /// </summary>
     private async Task<byte[]> ProcessQuery(byte[] query)
     {
         var domain = ExtractDomain(query);
 
+        if (string.IsNullOrEmpty(domain))
+            return BuildServfailResponse(query);
+
         // Intercept WPAD DNS queries — return our proxy IP directly
-        if (!string.IsNullOrEmpty(domain) && IsWpadQuery(domain))
+        if (IsWpadQuery(domain))
         {
             _logger.Info("DNS", $"WPAD intercept: {domain} → {_wpadIp}");
-            return BuildDnsResponse(query, _wpadIp);
+            return BuildDnsResponse(query, [_wpadIp]);
         }
 
-        // Forward to upstream DNS (per-query socket — UDP has no connection overhead)
-        foreach (var upstream in _upstreamDns)
+        // Use system DNS resolver — goes through Windows DNS stack,
+        // which VPN clients (YunShu/pigeon.sys) can intercept for
+        // enterprise split-DNS resolution.
+        try
         {
-            try
+            var addresses = await Dns.GetHostAddressesAsync(domain, AddressFamily.InterNetwork);
+
+            if (addresses.Length == 0)
             {
-                using var upstreamSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-                upstreamSocket.ReceiveTimeout = 5000;
-                upstreamSocket.SendTimeout = 3000;
-
-                var upstreamEp = new IPEndPoint(IPAddress.Parse(upstream), 53);
-                await upstreamSocket.SendToAsync(query, upstreamEp);
-
-                var response = new byte[4096];
-                var received = await upstreamSocket.ReceiveAsync(response);
-
-                if (!string.IsNullOrEmpty(domain))
-                    _logger.Debug("DNS", $"Resolved: {domain} → {upstream}");
-
-                return response.AsSpan(0, received).ToArray();
+                _logger.Debug("DNS", $"No IPv4 addresses for: {domain}");
+                return BuildNxDomainResponse(query);
             }
-            catch (Exception ex)
-            {
-                _logger.Debug("DNS", $"Upstream {upstream} failed: {ex.Message}, trying next...");
-            }
+
+            _logger.Debug("DNS", $"{domain} → {string.Join(", ", addresses.Select(a => a.ToString()))}");
+            return BuildDnsResponse(query, addresses);
         }
-
-        _logger.Warning("DNS", "All upstream DNS failed, returning SERVFAIL");
-        return BuildServfailResponse(query);
+        catch (SocketException)
+        {
+            _logger.Debug("DNS", $"Resolution failed: {domain}");
+            return BuildNxDomainResponse(query);
+        }
+        catch (Exception ex)
+        {
+            _logger.Debug("DNS", $"Resolution error for {domain}: {ex.Message}");
+            return BuildServfailResponse(query);
+        }
     }
 
     private async Task ForwardQuery(byte[] query, IPEndPoint client, CancellationToken ct)
@@ -272,59 +277,77 @@ public class DnsProxy : IDisposable
     }
 
     /// <summary>
-    /// Build a DNS response packet that resolves the queried domain to the given IP.
-    /// Reuses the query packet's header and question section, adds an A record answer.
+    /// Build a DNS response packet with one or more A record answers.
     /// </summary>
-    private static byte[] BuildDnsResponse(byte[] query, IPAddress answerIp)
+    private static byte[] BuildDnsResponse(byte[] query, IPAddress[] answers)
     {
-        var response = new byte[query.Length + 16];
+        // Each answer: 2 (name ptr) + 2 (type) + 2 (class) + 4 (ttl) + 2 (rdlen) + 4 (ip) = 16 bytes
+        var response = new byte[query.Length + answers.Length * 16];
         var offset = 0;
 
-        // Copy header (12 bytes), set QR=1 (response), ANCOUNT=1
+        // Copy header (12 bytes)
         for (int i = 0; i < 12; i++)
             response[offset++] = query[i];
 
-        response[2] = (byte)(response[2] | 0x80); // QR = 1
+        response[2] = (byte)(response[2] | 0x80); // QR = 1 (response)
         response[3] = (byte)(response[3] & 0xF0); // Clear RCODE
-        response[6] = 0; // ANCOUNT high byte
-        response[7] = 1; // ANCOUNT low byte = 1
+
+        // ANCOUNT
+        response[6] = (byte)(answers.Length >> 8);
+        response[7] = (byte)(answers.Length & 0xFF);
 
         // Copy question section
         for (int i = 12; i < query.Length; i++)
             response[offset++] = query[i];
 
-        // Answer section: name pointer (0xC0 0x0C = offset 12 = question name)
-        response[offset++] = 0xC0;
-        response[offset++] = 0x0C;
+        // Answer section: one A record per IP
+        foreach (var ip in answers)
+        {
+            // Name pointer to question (offset 12)
+            response[offset++] = 0xC0;
+            response[offset++] = 0x0C;
 
-        // Type A (0x0001), Class IN (0x0001)
-        response[offset++] = 0x00; response[offset++] = 0x01;
-        response[offset++] = 0x00; response[offset++] = 0x01;
+            // Type A (0x0001), Class IN (0x0001)
+            response[offset++] = 0x00; response[offset++] = 0x01;
+            response[offset++] = 0x00; response[offset++] = 0x01;
 
-        // TTL = 300 seconds (write as 4 bytes)
-        response[offset++] = 0x00; response[offset++] = 0x00;
-        response[offset++] = 0x01; response[offset++] = 0x2C;
+            // TTL = 300 seconds
+            response[offset++] = 0x00; response[offset++] = 0x00;
+            response[offset++] = 0x01; response[offset++] = 0x2C;
 
-        // RDLENGTH = 4, RDATA = IP address
-        response[offset++] = 0x00; response[offset++] = 0x04;
-        var ipBytes = answerIp.GetAddressBytes();
-        foreach (var b in ipBytes)
-            response[offset++] = b;
+            // RDLENGTH = 4, RDATA = IP address
+            response[offset++] = 0x00; response[offset++] = 0x04;
+            var ipBytes = ip.GetAddressBytes();
+            foreach (var b in ipBytes)
+                response[offset++] = b;
+        }
 
         return response.AsSpan(0, offset).ToArray();
     }
 
     /// <summary>
-    /// Build a DNS response with SERVFAIL (server failure) RCODE.
-    /// Used when all upstream DNS servers fail.
+    /// Build an NXDOMAIN (name does not exist) response.
+    /// </summary>
+    private static byte[] BuildNxDomainResponse(byte[] query)
+    {
+        var response = new byte[query.Length];
+        Array.Copy(query, response, query.Length);
+
+        response[2] = (byte)(response[2] | 0x80); // QR = 1 (response)
+        response[3] = (byte)((response[3] & 0xF0) | 0x03); // RCODE = 3 (NXDOMAIN)
+
+        return response;
+    }
+
+    /// <summary>
+    /// Build a SERVFAIL (server failure) response.
     /// </summary>
     private static byte[] BuildServfailResponse(byte[] query)
     {
         var response = new byte[query.Length];
         Array.Copy(query, response, query.Length);
 
-        // Set QR=1 (response), RCODE=2 (SERVFAIL)
-        response[2] = (byte)(response[2] | 0x80); // QR = 1
+        response[2] = (byte)(response[2] | 0x80); // QR = 1 (response)
         response[3] = (byte)((response[3] & 0xF0) | 0x02); // RCODE = 2 (SERVFAIL)
 
         return response;
