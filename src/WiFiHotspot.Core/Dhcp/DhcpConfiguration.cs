@@ -10,7 +10,7 @@ public record DhcpConfiguration
     public IPAddress RangeEnd { get; init; } = IPAddress.Parse("192.168.137.254");
     public IPAddress Gateway { get; init; } = IPAddress.Parse("192.168.137.1");
     public IPAddress[] DnsServers { get; init; } = new[] { IPAddress.Parse("8.8.8.8") };
-    public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromHours(8);
+    public TimeSpan LeaseDuration { get; init; } = TimeSpan.FromHours(2);
 
     /// <summary>
     /// WPAD (Web Proxy Auto-Discovery) URL for automatic proxy configuration.

@@ -27,6 +27,8 @@ public static class ServiceRegistration
         services.AddSingleton<IDhcpServer, DhcpServer>();
         services.AddSingleton<INatManager, WinNatManager>();
         services.AddSingleton<ISocks5Proxy, Socks5Proxy>();
+        services.AddSingleton<ChannelDetector>();
+        services.AddSingleton<ChannelConfigurator>();
 
         services.AddSingleton<DnsProxy>(sp =>
             new DnsProxy(

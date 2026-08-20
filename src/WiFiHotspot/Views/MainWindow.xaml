@@ -106,6 +106,8 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="12" />
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="12" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="16" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
@@ -133,7 +135,13 @@
                                               SelectedItem="{Binding Config.SelectedBand}" />
                                 </StackPanel>
 
-                                <CheckBox Grid.Row="8" Content="启用 VPN 代理共享（DNS + HTTP + SOCKS5）"
+                                <StackPanel Grid.Row="8">
+                                    <TextBlock Text="频道" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Config.AvailableChannels}"
+                                              SelectedItem="{Binding Config.SelectedChannel}" />
+                                </StackPanel>
+
+                                <CheckBox Grid.Row="10" Content="启用 VPN 代理共享（DNS + HTTP + SOCKS5）"
                                           IsChecked="{Binding Config.ProxyEnabled}"
                                           FontSize="13" VerticalContentAlignment="Center" />
                             </Grid>

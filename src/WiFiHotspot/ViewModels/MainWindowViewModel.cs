@@ -80,12 +80,8 @@ public partial class MainWindowViewModel : ObservableObject
             {
                 Ssid = Config.Ssid,
                 Password = Config.Password,
-                Band = Config.SelectedBand switch
-                {
-                    "2.4 GHz" => WifiBand.TwoPointFourGhz,
-                    "5 GHz" => WifiBand.FiveGhz,
-                    _ => WifiBand.Auto,
-                },
+                Band = Config.GetWifiBand(),
+                Channel = Config.GetChannel(),
                 SourceAdapterId = Config.SelectedAdapter?.Id ?? "",
                 SourceAdapterName = Config.SelectedAdapter?.Name ?? "",
                 ProxyEnabled = Config.ProxyEnabled,

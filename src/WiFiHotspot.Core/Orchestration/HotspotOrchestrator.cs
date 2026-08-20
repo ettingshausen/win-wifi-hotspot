@@ -18,6 +18,8 @@ public class HotspotOrchestrator : IHotspotOrchestrator
     private readonly ISocks5Proxy _socks5;
     private readonly DnsProxy _dnsProxy;
     private readonly ProxyServer _proxyServer;
+    private readonly ChannelDetector _channelDetector;
+    private readonly ChannelConfigurator _channelConfigurator;
 
     private readonly Stack<Func<Task>> _cleanupActions = new();
     private bool _disposed;
@@ -41,7 +43,9 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         DnsResolver dns,
         ISocks5Proxy socks5,
         DnsProxy dnsProxy,
-        ProxyServer proxyServer)
+        ProxyServer proxyServer,
+        ChannelDetector channelDetector,
+        ChannelConfigurator channelConfigurator)
     {
         _logger = logger;
         _hotspot = hotspot;
@@ -52,6 +56,8 @@ public class HotspotOrchestrator : IHotspotOrchestrator
         _socks5 = socks5;
         _dnsProxy = dnsProxy;
         _proxyServer = proxyServer;
+        _channelDetector = channelDetector;
+        _channelConfigurator = channelConfigurator;
     }
 
     public async Task StartAsync(HotspotConfiguration config, CancellationToken ct = default)
@@ -73,11 +79,33 @@ public class HotspotOrchestrator : IHotspotOrchestrator
             await StopIcsServiceAsync();
             _cleanupActions.Push(() => StartIcsServiceAsync());
 
+            // Step 1.6: Configure channel BEFORE hotspot starts (so WlanSvc reads it)
+            if (config.Channel.HasValue)
+            {
+                OnLog($"Configuring channel: {config.Channel.Value} (before hotspot start)...");
+                if (_channelConfigurator.WriteChannel(config.Channel.Value))
+                {
+                    _cleanupActions.Push(() =>
+                    {
+                        _channelConfigurator.ResetChannel();
+                        return Task.CompletedTask;
+                    });
+                }
+            }
+
             // Step 2: Start WiFi hotspot
             OnLog($"Starting hotspot: SSID={config.Ssid}...");
             await _hotspot.ConfigureAsync(config);
             await _hotspot.StartAsync();
             _cleanupActions.Push(() => _hotspot.StopAsync());
+
+            // Step 2.5: Detect current channel after start
+            {
+                var currentChannel = await _channelDetector.GetHotspotChannelAsync();
+                if (currentChannel.HasValue)
+                    OnLog($"Current channel: {currentChannel.Value}" +
+                        (config.Channel.HasValue ? $" (requested: {config.Channel.Value})" : " (auto)"));
+            }
 
             // Step 3: Detect hotspot virtual adapter IP
             OnLog("Detecting hotspot adapter...");

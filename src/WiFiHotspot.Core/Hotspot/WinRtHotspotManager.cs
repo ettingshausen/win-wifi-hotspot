@@ -68,7 +68,33 @@ public class WinRtHotspotManager : IHotspotManager
         apConfig.Ssid = config.Ssid;
         apConfig.Passphrase = config.Password;
 
-        // Band configuration not available in this SDK version; using Windows default
+        // Set band if explicitly selected (not Auto)
+        if (config.Band != WifiBand.Auto)
+        {
+            var tetheringBand = config.Band switch
+            {
+                WifiBand.TwoPointFourGhz => TetheringWiFiBand.TwoPointFourGigahertz,
+                WifiBand.FiveGhz => TetheringWiFiBand.FiveGigahertz,
+                _ => TetheringWiFiBand.Auto,
+            };
+
+            try
+            {
+                if (apConfig.IsBandSupported(tetheringBand))
+                {
+                    apConfig.Band = tetheringBand;
+                    _logger.Info("Hotspot", $"Band set to: {tetheringBand}");
+                }
+                else
+                {
+                    _logger.Warning("Hotspot", $"Band {tetheringBand} not supported, using Auto");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning("Hotspot", $"Band configuration failed: {ex.Message}, using Auto");
+            }
+        }
 
         await _tetheringManager.ConfigureAccessPointAsync(apConfig);
         _logger.Info("Hotspot", "Configuration applied");
