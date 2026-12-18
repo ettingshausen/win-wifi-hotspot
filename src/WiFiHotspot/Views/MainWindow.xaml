@@ -116,7 +116,7 @@
                                     <TextBlock Text="共享适配器" FontSize="12" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,4" />
                                     <ComboBox ItemsSource="{Binding Config.AvailableAdapters}"
                                               SelectedItem="{Binding Config.SelectedAdapter}"
-                                              DisplayMemberPath="Name" />
+                                              DisplayMemberPath="DisplayName" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Row="2">

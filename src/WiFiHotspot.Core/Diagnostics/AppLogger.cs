@@ -20,9 +20,29 @@ public class AppLogger
         // Write log file to app directory
         try
         {
-            _logFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app.log");
-            // Clear previous log on startup
-            File.WriteAllText(_logFilePath, $"=== WiFi Hotspot Log [{DateTime.Now:yyyy-MM-dd HH:mm:ss}] ===\n");
+            var directory = AppDomain.CurrentDomain.BaseDirectory;
+            _logFilePath = Path.Combine(directory, "app.log");
+
+            // Rotate to app.old.log when the file exceeds 5 MB so growth stays bounded
+            // while keeping recent history available for post-mortem diagnosis.
+            const long maxLogSizeBytes = 5 * 1024 * 1024;
+            if (File.Exists(_logFilePath))
+            {
+                if (new FileInfo(_logFilePath).Length > maxLogSizeBytes)
+                {
+                    var archivePath = Path.Combine(directory, "app.old.log");
+                    File.Delete(archivePath);
+                    File.Move(_logFilePath, archivePath);
+                }
+
+                // Previous run(s) exist — note how that session ended, since an
+                // abnormal exit leaves no shutdown entry in the file itself.
+                File.AppendAllText(_logFilePath, "--- end of previous run ---\n");
+            }
+
+            // Append a session header; never truncate — logs from prior runs are
+            // the only record of what happened before a crash or restart.
+            File.AppendAllText(_logFilePath, $"=== WiFi Hotspot Log [{DateTime.Now:yyyy-MM-dd HH:mm:ss}] ===\n");
         }
         catch
         {

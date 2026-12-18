@@ -4,6 +4,8 @@ using WiFiHotspot.Core.Dhcp;
 using WiFiHotspot.Core.Hotspot;
 using WiFiHotspot.Core.Network;
 using WiFiHotspot.Core.Orchestration;
+using Windows.Networking.Connectivity;
+using CoreNetworkAdapter = WiFiHotspot.Core.Network.NetworkAdapter;
 
 namespace WiFiHotspot.ViewModels;
 
@@ -54,7 +56,7 @@ public partial class MainWindowViewModel : ObservableObject
                 config.AvailableAdapters.Add(adapter);
 
             if (config.AvailableAdapters.Count > 0)
-                config.SelectedAdapter = config.AvailableAdapters[0];
+                config.SelectedAdapter = GetPreferredAdapter(adapters) ?? config.AvailableAdapters[0];
         }
         catch (Exception ex)
         {
@@ -96,6 +98,25 @@ public partial class MainWindowViewModel : ObservableObject
                 Log.AddEntry($"启动失败: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// 优先选择系统当前实际在用的互联网适配器（默认路由所在网卡），找不到再退回首项。
+    /// </summary>
+    private static CoreNetworkAdapter? GetPreferredAdapter(IReadOnlyList<CoreNetworkAdapter> adapters)
+    {
+        try
+        {
+            var profile = NetworkInformation.GetInternetConnectionProfile();
+            var id = profile?.NetworkAdapter?.NetworkAdapterId.ToString();
+            if (!string.IsNullOrEmpty(id))
+                return adapters.FirstOrDefault(a => a.Id == id);
+        }
+        catch (Exception)
+        {
+            // WinRT 不可用（权限/平台差异）时退回默认选择
+        }
+        return null;
     }
 
     private void OnOrchestratorStateChanged(OrchestratorState state)

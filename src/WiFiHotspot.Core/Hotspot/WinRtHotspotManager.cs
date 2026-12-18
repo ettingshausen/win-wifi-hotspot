@@ -98,6 +98,13 @@ public class WinRtHotspotManager : IHotspotManager
 
         await _tetheringManager.ConfigureAccessPointAsync(apConfig);
         _logger.Info("Hotspot", "Configuration applied");
+
+        // 共享源是 Wi-Fi 时，软 AP 频道必须跟随母网络（同一射频卡），设置频道不会生效
+        if (config.Channel.HasValue && profile.IsWlanConnectionProfile)
+        {
+            _logger.Warning("Hotspot",
+                $"分享源是无线网络（{profile.ProfileName}），热点频道跟随母网络，请求频道 {config.Channel.Value} 不会生效");
+        }
     }
 
     public async Task StartAsync()

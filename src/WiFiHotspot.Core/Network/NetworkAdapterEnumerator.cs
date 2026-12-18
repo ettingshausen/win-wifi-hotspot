@@ -38,12 +38,26 @@ public class NetworkAdapterEnumerator
     public IReadOnlyList<NetworkAdapter> EnumerateShareableAdapters()
     {
         return EnumerateAdapters()
-            .Where(a => a.IsUp
-                && !string.IsNullOrEmpty(a.IpAddress)
-                && a.Type is "Ethernet" or "WiFi"
-                && !a.Name.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
-                && !a.Name.Contains("Loopback", StringComparison.OrdinalIgnoreCase))
+            .Where(IsShareableSource)
             .ToList();
+    }
+
+    private static bool IsShareableSource(NetworkAdapter a)
+    {
+        if (!a.IsUp) return false;
+        if (string.IsNullOrEmpty(a.IpAddress)) return false;
+        // APIPA (169.254.x.x) 表示链路正常但没有 IP（无 DHCP），不是可分享的互联网源
+        if (a.IpAddress.StartsWith("169.254.", StringComparison.Ordinal)) return false;
+        if (a.Type is not ("Ethernet" or "WiFi")) return false;
+
+        // Hyper-V 内部交换机（vEthernet (Default Switch)）只服务虚拟机，没有互联网，不作为共享源
+        if (a.Name.Contains("Default Switch", StringComparison.OrdinalIgnoreCase)) return false;
+        // Wi-Fi Direct / 虚拟 AP 适配器（名录 "Local Area Connection*"、Microsoft Wi-Fi Direct Virtual Adapter），不是互联网源
+        if (a.Name.StartsWith("Local Area Connection", StringComparison.OrdinalIgnoreCase)) return false;
+        if (a.Description.Contains("Virtual Adapter", StringComparison.OrdinalIgnoreCase)) return false;
+        // 蓝牙 PAN 链路不可靠，不作为共享源
+        if (a.Name.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
     }
 
     private static string GetAdapterType(NetworkInterfaceType type) => type switch
