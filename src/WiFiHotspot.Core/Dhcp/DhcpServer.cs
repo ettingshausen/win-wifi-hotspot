@@ -145,22 +145,33 @@ public class DhcpServer : IDhcpServer
 
                 var responseData = DhcpMessageParser.Serialize(response);
 
-                // Use subnet broadcast address (e.g. 192.168.137.255) - works on virtual adapters
-                // whereas 255.255.255.255 may fail on some network interfaces
-                var subnetBroadcast = new IPAddress(new byte[] { 192, 168, 137, 255 });
-                EndPoint target = new IPEndPoint(subnetBroadcast, 68);
+                // RFC 2131: ACK a renewal (ciaddr set, broadcast flag clear) with a
+                // unicast reply to the client. iOS ignores broadcast ACKs for unicast
+                // renewals, which left it with an expired/stale lease after sleep.
+                // Offers, NAKs, broadcast-flagged requests and initial requests still
+                // go to the subnet broadcast address.
+                var responseType = response.GetMessageType();
+                var broadcastRequested = (request.Flags & 0x8000) != 0;
+                var useBroadcast = responseType != DhcpMessageType.Ack
+                    || broadcastRequested
+                    || request.CiAddr.Equals(IPAddress.Any);
 
-                try
+                if (useBroadcast)
                 {
-                    await _socket.SendToAsync(responseData, SocketFlags.None, target, ct);
+                    await SendResponseAsync(responseData, response, new IPEndPoint(GetSubnetBroadcast(), 68), ct);
                 }
-                catch (SocketException)
+                else
                 {
-                    // Broadcast may fail on virtual adapters; try unicast to yiaddr as fallback
-                    if (response.YiAddr != System.Net.IPAddress.Any)
+                    var unicastTarget = new IPEndPoint(request.CiAddr, 68);
+                    try
                     {
-                        await _socket.SendToAsync(responseData, SocketFlags.None,
-                            new IPEndPoint(response.YiAddr, 68), ct);
+                        await _socket!.SendToAsync(responseData, SocketFlags.None, unicastTarget, ct);
+                    }
+                    catch (SocketException)
+                    {
+                        // Fall back to broadcast if the client cannot receive unicast
+                        // yet (e.g. its IP is not configured on the interface anymore).
+                        await SendResponseAsync(responseData, response, new IPEndPoint(GetSubnetBroadcast(), 68), ct);
                     }
                 }
             }
@@ -175,6 +186,34 @@ public class DhcpServer : IDhcpServer
             catch (Exception ex)
             {
                 _logger.Error("DHCP", "Receive loop error", ex);
+            }
+        }
+    }
+
+    private IPAddress GetSubnetBroadcast()
+    {
+        var ip = _config!.ServerIp.GetAddressBytes();
+        var mask = _config.SubnetMaskBytes;
+        var broadcast = new byte[4];
+        for (int i = 0; i < 4; i++)
+            broadcast[i] = (byte)(ip[i] | ~mask[i]);
+        return new IPAddress(broadcast);
+    }
+
+    private async Task SendResponseAsync(byte[] responseData, DhcpMessage response,
+        IPEndPoint primaryTarget, CancellationToken ct)
+    {
+        try
+        {
+            await _socket!.SendToAsync(responseData, SocketFlags.None, primaryTarget, ct);
+        }
+        catch (SocketException)
+        {
+            // Broadcast may fail on virtual adapters; try unicast to yiaddr as fallback
+            if (response.YiAddr != IPAddress.Any)
+            {
+                await _socket!.SendToAsync(responseData, SocketFlags.None,
+                    new IPEndPoint(response.YiAddr, 68), ct);
             }
         }
     }

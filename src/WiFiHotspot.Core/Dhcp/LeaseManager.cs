@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 
@@ -28,6 +29,32 @@ public class LeaseManager
     public LeaseEntry? GetByIp(IPAddress ip)
     {
         return _leases.Values.FirstOrDefault(l => l.AssignedIp.Equals(ip));
+    }
+
+    public bool IsIpInPool(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length != 4) return false;
+
+        uint value = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        uint start = BinaryPrimitives.ReadUInt32BigEndian(_config.RangeStart.GetAddressBytes());
+        uint end = BinaryPrimitives.ReadUInt32BigEndian(_config.RangeEnd.GetAddressBytes());
+        return value >= start && value <= end;
+    }
+
+    /// <summary>
+    /// True when <paramref name="ip"/> is inside the pool and not currently held
+    /// by a different, unexpired lease. A lease belonging to the same MAC may be reused.
+    /// </summary>
+    public bool IsIpAvailableFor(IPAddress ip, string mac)
+    {
+        if (!IsIpInPool(ip)) return false;
+
+        var key = mac.ToUpperInvariant();
+        return !_leases.Values.Any(l =>
+            l.AssignedIp.Equals(ip)
+            && !string.Equals(l.ClientId, key, StringComparison.OrdinalIgnoreCase)
+            && !l.IsExpired);
     }
 
     public IPAddress AllocateIp(string mac)

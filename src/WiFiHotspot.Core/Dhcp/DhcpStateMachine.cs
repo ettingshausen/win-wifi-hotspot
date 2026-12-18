@@ -39,9 +39,13 @@ public class DhcpStateMachine
         var mac = request.GetMacString();
         _logger.Info("DHCP", $"DISCOVER from {mac}");
 
-        // Check if client already has a lease
+        // Reuse the client's previous IP when it is still free in the pool,
+        // otherwise allocate a fresh one. Expired leases are ignored unless
+        // nobody else has taken the address.
         var existing = _leases.GetByMac(mac);
-        var ip = existing?.AssignedIp ?? _leases.AllocateIp(mac);
+        var ip = existing is not null && _leases.IsIpAvailableFor(existing.AssignedIp, mac)
+            ? existing.AssignedIp
+            : _leases.AllocateIp(mac);
 
         // Create an offer
         _leases.CreateOffer(mac, ip, _config.LeaseDuration);
@@ -66,22 +70,43 @@ public class DhcpStateMachine
             }
         }
 
-        // Get requested IP
+        // Get requested IP (option 50 first, then ciaddr for T1/T2 renewals)
         var reqIpOpt = request.Options.FirstOrDefault(o => o.Type == DhcpOption.RequestedIp);
-        IPAddress requestedIp;
+        IPAddress? requestedIp = null;
         if (reqIpOpt is not null)
         {
+            if (reqIpOpt.Data.Length != 4)
+            {
+                _logger.Warning("DHCP", $"NAK to {mac}: malformed requested IP option");
+                return BuildNakResponse(request);
+            }
             requestedIp = new IPAddress(reqIpOpt.Data);
         }
         else if (request.CiAddr != IPAddress.Any)
         {
             requestedIp = request.CiAddr;
         }
-        else
+
+        if (requestedIp is null)
         {
-            // No IP requested, try existing lease
+            // No IP requested, try existing lease or allocate a free one
             var existing = _leases.GetByMac(mac);
-            requestedIp = existing?.AssignedIp ?? _leases.AllocateIp(mac);
+            requestedIp = existing is not null && _leases.IsIpAvailableFor(existing.AssignedIp, mac)
+                ? existing.AssignedIp
+                : _leases.AllocateIp(mac);
+        }
+
+        // Never ACK an address that is out of range or already in use by
+        // another active client — NAK so the client restarts DHCP discovery.
+        if (!_leases.IsIpInPool(requestedIp))
+        {
+            _logger.Warning("DHCP", $"NAK to {mac}: requested IP {requestedIp} is outside the pool");
+            return BuildNakResponse(request);
+        }
+        if (!_leases.IsIpAvailableFor(requestedIp, mac))
+        {
+            _logger.Warning("DHCP", $"NAK to {mac}: requested IP {requestedIp} is already leased to another client");
+            return BuildNakResponse(request);
         }
 
         // Confirm the lease
@@ -114,6 +139,24 @@ public class DhcpStateMachine
         _logger.Warning("DHCP", $"DECLINE from {mac}");
         _leases.ReleaseLease(mac);
         return null;
+    }
+
+    private DhcpMessage BuildNakResponse(DhcpMessage request)
+    {
+        var resp = new DhcpMessage
+        {
+            Op = 2,  // Reply
+            HType = request.HType,
+            HLen = request.HLen,
+            Xid = request.Xid,
+            Flags = request.Flags,
+            CHAddr = request.CHAddr,
+        };
+
+        resp.Options.Add(new DhcpOptionData(DhcpOption.MessageType, new[] { (byte)DhcpMessageType.Nak }));
+        resp.Options.Add(new DhcpOptionData(DhcpOption.ServerIdentifier, _config.ServerIp.GetAddressBytes()));
+
+        return resp;
     }
 
     private DhcpMessage BuildResponse(DhcpMessage request, DhcpMessageType type, IPAddress yiaddr)
